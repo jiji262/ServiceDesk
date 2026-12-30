@@ -15,7 +15,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Board(model:model).onAppear { model.start() }
         }.defaultSize(width:1280,height:800)
         Settings { DeskSettings(model:model) }
-        MenuBarExtra("后台服务台",systemImage:"server.rack",isInserted:$model.menubar) {
+        MenuBarExtra("后台服务台",systemImage:"server.rack",isInserted:Binding(
+            get: { model.menubar },
+            set: { if model.menubar != $0 { model.menubar = $0 } }
+        )) {
             DeskMenu(model:model)
         }
     }
