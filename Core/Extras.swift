@@ -54,13 +54,13 @@ enum Extras {
         if binary == "T3 Code (Beta)" { return (web("T3 本地服务", "会话管理与自动化工具的本机接口。"), false) }
         if binary == "QQEXDOC" { return (web("腾讯文档", "QQ 内的文档预览与编辑。"),false) }
         if python && cwd.hasSuffix(Profile.previewPath) && args.contains("serve.py") {
-            return (web(Profile.galleryName + " 设计预览", "为网页验证提供本机设计预览。"),false)
+            return (web(Profile.galleryName + " 设计预览".tr, "为网页验证提供本机设计预览。"),false)
         }
         if python, let test = fixture(args, cwd: cwd) { return (test,true) }
         if python && args.contains(Profile.studioModule) { return (web("工作室主服务", "为工作室提供本地编辑和预览接口。"),false) }
-        if python && args.contains(Profile.galleryModule) { return (web(Profile.galleryName + " 图库", "提供本机图库浏览。"),false) }
+        if python && args.contains(Profile.galleryModule) { return (web(Profile.galleryName + " 图库".tr, "提供本机图库浏览。"),false) }
         if cwd.hasSuffix(Profile.sitePath) && args.contains("app.main:app") {
-            return (web(Profile.siteName + " 主站", "提供本机创作工具，请与临时测试实例区分。"),false)
+            return (web(Profile.siteName + " 主站".tr, "提供本机创作工具，请与临时测试实例区分。"),false)
         }
         if python && args.contains(where: { ($0 as NSString).lastPathComponent == Profile.proxyScript }) {
             return (web("工作室预览代理", "转发设计稿与工作室主服务之间的请求。"),false)
@@ -79,7 +79,7 @@ enum Extras {
     private static func fixture(_ args: [String], cwd: String) -> Guide? {
         let tmp = canonical(FileManager.default.temporaryDirectory.path) + "/"
         if canonical(cwd).hasPrefix(tmp + Profile.testPrefix), siteTest(args) {
-            return testGuide(Profile.siteName + " 临时验证", "该服务使用独立的临时测试目录。")
+            return testGuide(Profile.siteName + " 临时验证".tr, "该服务使用独立的临时测试目录。")
         }
         guard cwd.hasSuffix(Profile.studioPath), args.count == 8,
               Array(args.prefix(4)) == [".venv/bin/python","-B","-m",Profile.studioModule] else { return nil }

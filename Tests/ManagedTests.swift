@@ -8,6 +8,13 @@ extension Discovery {
         """
         let runs = try ManagedRun.decode(json)
         let first = runs[0]
+        let grouped = json.replacingOccurrences(of:"\"ports\":",with:"\"service_ports\":[5123],\"check_ports\":[6150],\"ports\":")
+        let split = try ManagedRun.decode(grouped)[0]
+        expect(split.servicePorts == [5123] && split.checkPorts == [6150] && !split.sameTask(as:first), "托管端口归属变化要求重新确认")
+        let badPorts = grouped.replacingOccurrences(of:"[6150]",with:"[1234]")
+        expect((try? ManagedRun.decode(badPorts)) == nil, "拒绝端口分组与总表不符")
+        let now = Date()
+        expect(first.secondsLeft(at:now.addingTimeInterval(400),updated:now) == 0, "过期剩余时间归零")
         expect(first.checkPID == 456 && first.ports == [5123,6150], "保留服务与测试端口及辅助进程")
         expect(first.project == "/tmp/项目 A" && first.remaining == 301, "解析中文项目和剩余期限")
         for bad in ["../run", "230", "0123456789abcdef\n"] {

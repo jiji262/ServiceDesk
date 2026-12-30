@@ -12,6 +12,7 @@ struct Job: Equatable {
     let script: String
     let executable: String
     let workingDir: String
+    let logs: [String]
     let schedule: String
     let domain: String
     let disabled: Bool
@@ -33,6 +34,7 @@ struct Job: Equatable {
         executable = tool
         binary = URL(fileURLWithPath: tool).lastPathComponent
         workingDir = config["WorkingDirectory"] as? String ?? ""
+        logs = ["StandardOutputPath", "StandardErrorPath"].compactMap { config[$0] as? String }.filter { $0.hasPrefix("/") }
         invocation = Self.signature(tool, args.isEmpty ? [tool] : args, workingDir)
         script = Self.entry(args, root: workingDir)
         disabled = config["Disabled"] as? Bool ?? false
@@ -66,20 +68,20 @@ struct Job: Equatable {
 
     private static func trigger(_ config: [String: Any], persistent: Bool, login: Bool) -> String {
         if let seconds = config["StartInterval"] as? Int {
-            return seconds % 60 == 0 ? "每 \(seconds / 60) 分钟" : "每 \(seconds) 秒"
+            return seconds % 60 == 0 ? String(format:"每 %ld 分钟".tr,seconds / 60) : String(format:"每 %ld 秒".tr,seconds)
         }
         let cal = config["StartCalendarInterval"]
         if let single = cal as? [String:Int] { return calendar(single) }
-        if let items = cal as? [[String:Int]] { return items.map(calendar).joined(separator: "、") }
+        if let items = cal as? [[String:Int]] { return items.map(calendar).joined(separator: "、".tr) }
         if config["WatchPaths"] != nil { return "目录变动时" }
         if persistent { return config["KeepAlive"] is Bool ? "保持运行" : "按条件重启" }
         return login ? "加载时运行" : "按需唤醒"
     }
 
     private static func calendar(_ item: [String:Int]) -> String {
-        let names = ["周日","周一","周二","周三","周四","周五","周六","周日"]
+        let names = ["周日".tr,"周一".tr,"周二".tr,"周三".tr,"周四".tr,"周五".tr,"周六".tr,"周日".tr]
         let day = item["Weekday"].flatMap { names.indices.contains($0) ? names[$0] : nil }
-        let date = [item["Month"].map { "\($0) 月" }, item["Day"].map { "\($0) 日" }, day].compactMap { $0 }.joined()
+        let date = [item["Month"].map { String(format:"%ld 月".tr,$0) }, item["Day"].map { String(format:"%ld 日".tr,$0) }, day].compactMap { $0 }.joined()
         let hour = item["Hour"].map { String(format:"%02d", $0) } ?? "*"
         let minute = item["Minute"].map { String(format:"%02d", $0) } ?? "*"
         return (date.isEmpty ? "" : date + " ") + hour + ":" + minute

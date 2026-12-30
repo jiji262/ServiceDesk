@@ -42,6 +42,14 @@ extension Discovery {
         } catch let error as DeskError where error.localizedDescription.contains("目标实例已变化") {
             print("通过 · PID 变化后取消停止请求")
         }
+        _ = try ctrl.sequence([.stop,.start],row:row)
+        for _ in 0..<20 {
+            row.registration = Registration.inspect(job.target)
+            if row.pid != nil { break }
+            Thread.sleep(forTimeInterval:0.15)
+        }
+        guard row.pid != nil, row.pid != running.pid else { throw DeskError("重启未产生新实例") }
+        print("通过 · 组合操作已重新注册隔离实例")
         _ = try ctrl.apply(.stop, to: row)
         guard Registration.inspect(job.target).loaded == false else { throw DeskError("测试服务尚未卸载") }
         print("通过 · 仅停止指定临时服务，已读回未加载")

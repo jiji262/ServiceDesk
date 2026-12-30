@@ -9,18 +9,27 @@ struct ManagedRun: Decodable {
     let started: String
     let remaining: Int
     let ports: [Int]
+    let servicePorts: [Int]?
+    let checkPorts: [Int]?
 
     enum CodingKeys: String, CodingKey {
         case id, pid, project, command, started, remaining, ports
-        case checkPID = "check_pid"
+        case checkPID = "check_pid", servicePorts = "service_ports", checkPorts = "check_ports"
     }
 
     var startDate: Date? { ISO8601DateFormatter().date(from:started) }
+
+    func secondsLeft(at date: Date, updated: Date?) -> Int {
+        max(0,remaining - max(0,Int(date.timeIntervalSince(updated ?? date))))
+    }
 
     private var valid: Bool {
         guard id.range(of:"^[a-f0-9]{16}\\z", options:.regularExpression) != nil,
               pid > 1, project.hasPrefix("/"), startDate != nil, !command.isEmpty else { return false }
         if let checkPID, checkPID <= 1 || checkPID == pid { return false }
+        if servicePorts != nil || checkPorts != nil {
+            guard let servicePorts, let checkPorts, Set(servicePorts + checkPorts) == Set(ports) else { return false }
+        }
         return (0...Int(Int32.max)).contains(remaining) && ports.allSatisfy { (1...65535).contains($0) }
     }
 
@@ -34,7 +43,8 @@ struct ManagedRun: Decodable {
 
     func sameTask(as other: Self) -> Bool {
         id == other.id && pid == other.pid && checkPID == other.checkPID && started == other.started &&
-        project == other.project && command == other.command && ports == other.ports
+        project == other.project && command == other.command && ports == other.ports &&
+        servicePorts == other.servicePorts && checkPorts == other.checkPorts
     }
 
     private func owner(in table: ProcessTable) -> ProcessRow? {
@@ -107,7 +117,8 @@ enum Launcher {
             let warning = rows.count == items.count ? nil : "部分托管任务已结束或身份变化，请刷新后复查。"
             return ManagedSnapshot(services:rows,warning:warning)
         } catch {
-            return ManagedSnapshot(services:[],warning:"无法完整读取托管记录，已暂停残留判定。")
+            let reason = (error as? DeskError)?.errorDescription?.tr ?? "无法解析结果".tr
+            return ManagedSnapshot(services:[],warning:reason + " · " + "已暂停残留判定".tr)
         }
     }
 

@@ -23,6 +23,16 @@ struct Service: Identifiable {
     var project = ""
     var parentName: String?
     var managed: ManagedRun?
+    var alerts = [String]()
+    var projectRoot = ""
+    var displayName = ""
+    var projectName = ""
+    var favorite = false
+    var important = false
+    var containers = [String]()
+    var customIcon = ""
+    var category = ""
+    var purpose = ""
     var pid: Int32? { job == nil ? members.first?.pid : registration.pid }
     var running: Bool { pid != nil }
     var label: String { job?.label ?? members.first?.binary ?? "" }
@@ -65,8 +75,31 @@ struct Service: Identifiable {
         return disabled ? "已禁用" : "允许"
     }
     func matches(_ text: String) -> Bool {
+        if text.isEmpty { return true }
+        let parts = text.split(separator:":",maxSplits:1,omittingEmptySubsequences:false)
+        let value = String(parts.last ?? "")
+        let number = Int(value)
+        let pidMatch = pid.map { Int($0) == number } == true || members.contains { Int($0.pid) == number }
+        let portMatch = number.map(ports.contains) == true
+        if parts.count == 2 {
+            switch parts[0].lowercased() {
+            case "port": return portMatch
+            case "pid": return pidMatch
+            case "project": return [projectName,projectRoot,project,folder].contains { $0.localizedCaseInsensitiveContains(value) }
+            case "status":
+                switch value.lowercased() {
+                case "running": return running
+                case "stopped": return !running && registration.loaded != nil
+                case "disabled": return disabled == true
+                case "error": return !alerts.isEmpty
+                default: return status == value || status.tr.localizedCaseInsensitiveCompare(value) == .orderedSame
+                }
+            default: break
+            }
+        }
+        if parts.count == 1 && number != nil { return pidMatch || portMatch || managed?.id == text }
         if let managed, managed.id.localizedCaseInsensitiveContains(text) { return true }
-        let fields = [guide.name, guide.purpose, label, binary, script, folder, project, portText, status, job?.file ?? ""]
+        let fields = [displayName, category, purpose, projectName, projectRoot, guide.name, guide.purpose, label, binary, script, folder, project, status, status.tr, job?.file ?? ""] + containers + alerts + addresses
         return text.isEmpty || fields.contains { $0.localizedCaseInsensitiveContains(text) } ||
             members.contains { String($0.pid) == text || $0.binary.localizedCaseInsensitiveContains(text) }
     }

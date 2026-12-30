@@ -26,14 +26,11 @@ struct InspectionTabs: View {
         VStack(alignment:.leading,spacing:10) {
             Picker("查看范围", selection:Binding(get:{ model.scope }, set:model.choose)) {
                 ForEach(scopes) { item in
-                    Text("\(item.inspectionName)  \(model.rows.filter(item.includes).count)").tag(item)
+                    Text(item.inspectionName.tr + "  " + (model.unavailable(item) ? "—" : String(model.rows.filter(item.includes).count))).tag(item)
                 }
             }.pickerStyle(.segmented).labelsHidden().frame(maxWidth:.infinity,alignment:.leading)
-            if let warning = model.inspectionWarning {
-                Label(warning,systemImage:"exclamationmark.triangle").foregroundStyle(.orange)
-            } else {
-                Text(model.scope.inspectionHint).foregroundStyle(.secondary)
-            }
+            if model.inspectionWarning != nil { InspectionWarning(model:model) }
+            else { Text(model.scope.inspectionHint.tr).foregroundStyle(.secondary) }
         }.font(.callout).frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,20).padding(.bottom,16)
     }
 }
@@ -58,21 +55,21 @@ struct InspectionGuide: View {
 
     private func rule(_ heading: String, _ icon: String, _ body: String) -> some View {
         VStack(alignment:.leading,spacing:6) {
-            Label(heading,systemImage:icon).font(.headline).foregroundStyle(Color.sea)
-            Text(body).lineSpacing(3).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            Label(heading.tr,systemImage:icon).font(.headline).foregroundStyle(Color.sea)
+            Text(body.tr).lineSpacing(3).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }
     }
 }
 
 extension Service {
     var parentText: String {
-        guard let parent = members.first?.parent else { return "未知" }
-        if parent == 1 { return "launchd (1) · 原父进程未知" }
-        return (parentName ?? "未知") + " (\(parent))"
+        guard let parent = members.first?.parent else { return "未知".tr }
+        if parent == 1 { return "launchd (1) · 原父进程未知".tr }
+        return (parentName ?? "未知".tr) + " (\(parent))"
     }
 
     var startText: String {
-        guard let date = members.first?.started else { return "未知" }
+        guard let date = members.first?.started else { return "未知".tr }
         return Self.timestamp.string(from:date)
     }
 
@@ -84,17 +81,17 @@ extension Service {
     }()
 
     var idleText: String {
-        guard inspectionAvailable, networkKnown else { return "未知" }
-        guard !external else { return "对外监听，不计时" }
-        guard let seconds = quietSeconds else { return quietNow ? "未采样" : "有活动" }
-        return seconds < 1 ? "刚开始" : Self.elapsed(Int(seconds))
+        guard inspectionAvailable, networkKnown else { return "未知".tr }
+        guard !external else { return "对外监听，不计时".tr }
+        guard let seconds = quietSeconds else { return quietNow ? "未采样".tr : "有活动".tr }
+        return seconds < 1 ? "刚开始".tr : Self.elapsed(Int(seconds))
     }
 
     static func elapsed(_ seconds: Int) -> String {
         let minutes = seconds / 60
-        if minutes >= 60 { return "\(minutes / 60)时\(minutes % 60)分" }
-        if minutes > 0 { return "\(minutes)分\(seconds % 60)秒" }
-        return "\(seconds)秒"
+        if minutes >= 60 { return String(format:"%ld时%ld分".tr,minutes / 60,minutes % 60) }
+        if minutes > 0 { return String(format:"%ld分%ld秒".tr,minutes,seconds % 60) }
+        return String(format:"%ld秒".tr,seconds)
     }
 }
 
@@ -104,9 +101,8 @@ struct RemainingTime: View {
 
     var body: some View {
         TimelineView(.periodic(from:.now, by:1)) { tick in
-            let elapsed = max(0,Int(tick.date.timeIntervalSince(updated ?? tick.date)))
-            let value = run.remaining - elapsed
-            Text(value > 0 ? Service.elapsed(value) : "待刷新")
+            let value = run.secondsLeft(at:tick.date,updated:updated)
+            Text(value > 0 ? Service.elapsed(value) : "待刷新".tr)
                 .monospacedDigit().foregroundStyle(value < 60 ? Color.orange : .primary)
         }
     }
@@ -130,8 +126,8 @@ struct InspectionNote: View {
     var body: some View {
         let color: Color = row.suspect ? .orange : .sea
         VStack(alignment:.leading,spacing:6) {
-            Label(heading,systemImage:row.suspect ? "magnifyingglass" : "clock").font(.headline)
-            Text(advice).lineSpacing(2).font(.callout)
+            Label(heading.tr,systemImage:row.suspect ? "magnifyingglass" : "clock").font(.headline)
+            Text(advice.tr).lineSpacing(2).font(.callout)
             Text("仅统计未对外监听、CPU 低于 1% 且无已建立 TCP 连接的连续采样时间。")
                 .font(.caption).foregroundStyle(.secondary)
         }.fixedSize(horizontal:false,vertical:true).padding(12).frame(maxWidth:.infinity,alignment:.leading)

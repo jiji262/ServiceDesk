@@ -78,6 +78,14 @@ struct ProcessTable {
     let items: [Int32:ProcessRow]
     let networkAvailable: Bool
 
+    private let children: [Int32: [ProcessRow]]
+
+    init(items: [Int32: ProcessRow], networkAvailable: Bool) {
+        self.items = items
+        self.networkAvailable = networkAvailable
+        children = Dictionary(grouping: items.values, by: \.parent)
+    }
+
     static func capture() throws -> Self {
         let ps = Local.run("/bin/ps", ["-Aww","-o","pid=,ppid=,uid=,pcpu=,rss=,etime=,comm="])
         guard ps.ok else { throw DeskError("无法读取进程列表，请稍后刷新。") }
@@ -98,7 +106,7 @@ struct ProcessTable {
         var i = 0
         while i < result.count {
             let parent = result[i].pid
-            result += items.values.filter { $0.parent == parent && seen.insert($0.pid).inserted }
+            result += children[parent, default: []].filter { seen.insert($0.pid).inserted }
             i += 1
         }
         return result

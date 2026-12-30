@@ -37,7 +37,7 @@ enum Catalog {
         let vendors = ["com.citrolabs.":"Ego", "com.google.":"Google", "us.zoom.":"Zoom", "com.microsoft.":"Microsoft"]
         if let vendor = vendors.first(where: { label.hasPrefix($0.key) }),
            label.lowercased().contains("update") || label == "us.zoom.ZoomDaemon" {
-            return Guide(name: "\(vendor.value) 更新助手", purpose: "检查或安装应用更新。",
+            return Guide(name: vendor.value + " 更新助手".tr, purpose: "检查或安装应用更新。",
                          impact: "停用可能影响自动更新。", icon: "arrow.down.circle")
         }
         let name = entry.isEmpty ? label : URL(fileURLWithPath: entry).lastPathComponent

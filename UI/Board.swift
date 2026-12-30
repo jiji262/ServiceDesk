@@ -2,197 +2,163 @@ import SwiftUI
 
 struct Board: View {
     @ObservedObject var model: Store
-    @FocusState var searching: Bool
+    @FocusState private var searching: Bool
     @Environment(\.scenePhase) private var phase
+    @AppStorage("compact") private var compact = false
+    @SceneStorage("serviceColumns") private var columns = TableColumnCustomization<Service>()
+    private var listing: Bool { ![Scope.overview,.history].contains(model.scope) }
 
     var body: some View {
-        HStack(spacing:0) {
-            Navigation(model:model)
-            Divider()
-            work
-            Divider()
-            selection.frame(width:340)
-        }.background(Color.paper).frame(minWidth:1060,minHeight:620)
-            .tint(.sea)
-            .onAppear { if model.updated == nil { model.refresh() } }
-            .onChange(of:phase) { _, new in
-                if new == .active, model.periodic { model.refresh() }
+        HSplitView {
+            Navigation(model:model).frame(minWidth:186,idealWidth:205,maxWidth:238)
+            work.frame(minWidth:480,maxWidth:.infinity,maxHeight:.infinity)
+            if listing && model.inspector {
+                selection.frame(minWidth:315,idealWidth:355,maxWidth:620)
             }
-            .task { await refreshLoop() }
-            .sheet(item:$model.request) { request in Confirm(model:model, request:request) }
-            .sheet(item:$model.rename) { row in EditName(model:model, row:row) }
+        }.background(Color.paper).frame(minWidth:1030,minHeight:620).tint(.sea)
+            .onChange(of:phase) { _, new in if new == .active && model.mode == .front { model.refresh() } }
+            .sheet(item:$model.request,onDismiss:model.resumeAfterConfirmation) { Confirm(model:model,request:$0) }
+            .sheet(item:$model.rename) { EditName(model:model,row:$0) }
+            .background(shortcuts)
     }
-
-    private func refreshLoop() async {
-        while !Task.isCancelled {
-            do { try await Task.sleep(for:.seconds(IdleObservation.refresh)) } catch { return }
-            if NSApp.isActive, model.periodic { model.refresh() }
-        }
+    private var shortcuts: some View {
+        Group {
+            Button("搜索") { if !listing { model.choose(.all) }; searching = true }.keyboardShortcut("f")
+            Button("全局搜索") { model.choose(.all); searching = true }.keyboardShortcut("f",modifiers:[.command,.shift])
+            if let row = model.current, !searching {
+                Button("复制服务信息") { copyInfo(row) }.keyboardShortcut("c",modifiers:[.command,.option])
+                Button("复制地址") { copy(address(row)) }.keyboardShortcut("c",modifiers:[.command,.shift]).disabled(row.ports.isEmpty)
+                Button("打开网页") { open(row) }.keyboardShortcut("o").disabled(webURL(row) == nil)
+            }
+        }.hidden().frame(width:0,height:0)
     }
-
     private var work: some View {
         VStack(spacing:0) {
-            toolbar
-            if let error = model.error { note(error, failure:true) }
-            if let message = model.message { note(message) }
-            if model.scope.isInspection { InspectionTabs(model:model) }
-            if model.scope == .review {
-                Text("先核实是否仍在使用。没有活跃 TCP 连接也可能有后台任务。")
-                    .font(.callout).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)
-                    .padding(.horizontal,20).padding(.bottom,11)
-            }
-            headings
-            results
-            Divider()
-            footer
-        }
-    }
-
-    private var toolbar: some View {
-        VStack(spacing:14) {
-            HStack(alignment:.center,spacing:10) {
-                Text(model.scope.isInspection ? Scope.residue.rawValue : model.scope.rawValue).font(.system(size:23,weight:.bold))
-                if !model.scope.isInspection || !model.query.isEmpty {
-                    Text("\(model.filtered.count) 项").foregroundStyle(.secondary).monospacedDigit()
+            HStack {
+                Text(model.scope.rawValue.tr).font(.title2.bold())
+                if listing {
+                    let count = model.scope == .ports ? Set(model.listeners.map(\.port)).count : model.filtered.count
+                    Text(model.unavailable(model.scope) ? "—" : String(count)).foregroundStyle(.secondary).monospacedDigit()
                 }
                 Spacer()
                 if model.reading || model.applying { ProgressView().controlSize(.small) }
-                if !model.scope.isInspection { sortMenu }
-                Button { model.refresh() } label: { Label("刷新",systemImage:"arrow.clockwise") }
-                    .keyboardShortcut("r").disabled(model.reading || model.applying)
-            }
-            HStack(spacing:7) {
-                Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-                TextField(model.scope.isInspection ? "搜索项目、脚本、端口、PID 或托管 ID" : "在当前分组搜索名称、脚本、端口或 PID",text:$model.query)
-                    .textFieldStyle(.plain).focused($searching)
-                if !model.query.isEmpty {
-                    MiniButton(icon:"xmark.circle.fill",help:"清空搜索") { model.query = "" }
+                if listing {
+                    Button {
+                        if model.scope == .ports { model.portOrder = [KeyPathComparator(\.port)] }
+                        else { model.order = [] }
+                    } label: { Image(systemName:"arrow.uturn.backward") }.help("默认顺序").disabled(model.scope != .ports && model.order.isEmpty)
+                    Button { model.inspector.toggle() } label: { Image(systemName:"sidebar.right") }.keyboardShortcut("i").help("详情")
                 }
-                Button("搜索") { searching = true }.keyboardShortcut("f").hidden().frame(width:0)
-            }.padding(.horizontal,11).frame(height:35)
-                .background(Color.primary.opacity(0.055),in:RoundedRectangle(cornerRadius:9))
-                .overlay(RoundedRectangle(cornerRadius:9).stroke(searching ? Color.sea : .clear))
-        }.padding(20)
-    }
-
-    private var sortMenu: some View {
-        Menu {
-            Picker("服务排序",selection:$model.order) {
-                ForEach(Order.allCases,id:\.self) { Text($0.rawValue) }
-            }
-        } label: { Label("排序",systemImage:"arrow.up.arrow.down") }
-            .menuStyle(.borderlessButton).fixedSize()
-    }
-
-    private var headings: some View {
-        HStack(spacing:8) {
-            Text("服务 / 进程").frame(maxWidth:.infinity,alignment:.leading)
-            Text("状态").frame(width:72,alignment:.leading)
-            if model.scope.isInspection {
-                Text("启动时间").frame(width:80,alignment:.trailing)
-                Text(model.scope == .managed ? "剩余时间" : "连续空闲").frame(width:77,alignment:.trailing)
-            } else {
-                Button("CPU") { model.order = .cpu }.frame(width:57,alignment:.trailing)
-                Button("驻留内存") { model.order = .rss }.frame(width:84,alignment:.trailing)
-            }
-        }.buttonStyle(.plain).font(.system(size:11,weight:.medium)).foregroundStyle(.secondary)
-            .padding(.horizontal,23).padding(.bottom,9)
-    }
-
-    private var results: some View {
-        let list = model.filtered
-        return ScrollViewReader { scroll in
-            ScrollView {
-                LazyVStack(spacing:2) {
-                    ForEach(list) { row in cell(row).id(row.id) }
-                }.padding(.horizontal,10).padding(.bottom,10)
-            }.overlay { if list.isEmpty { empty } }
-                .onChange(of:model.scope) { _,_ in if let first = model.filtered.first { scroll.scrollTo(first.id,anchor:.top) } }
-                .onChange(of:model.query) { _,_ in model.selected = model.filtered.first?.id }
-                .onChange(of:model.order) { _,_ in
-                    model.selected = model.filtered.first?.id
-                    if let id = model.selected { scroll.scrollTo(id,anchor:.top) }
+                Button { model.refresh(force:true) } label: { Label("刷新",systemImage:"arrow.clockwise") }.keyboardShortcut("r").disabled(model.reading || model.applying)
+            }.padding(16)
+            if let error = model.error { note(error,true) }
+            if let message = model.message { note(message,model.failed,close:true) }
+            if model.scope == .overview { Overview(model:model) }
+            else if model.scope == .history { HistoryView(model:model) }
+            else { results }
+            Divider()
+            HStack {
+                if let stamp = model.updated {
+                    Text(stamp.formatted(date:.omitted,time:.standard) + String(format:" · %.2fs",model.elapsed)).monospacedDigit()
                 }
+                Spacer()
+                Picker("采样",selection:$model.mode) {
+                    ForEach(Sampling.allCases,id:\.self) { Text($0.rawValue.tr) }
+                }.fixedSize().controlSize(.small)
+            }.font(.caption).foregroundStyle(.secondary).padding(.horizontal,15).frame(height:36)
         }
     }
-
-    private func cell(_ row: Service) -> some View {
-        let selected = row.id == model.selected
-        return Button { model.selected = row.id } label: {
-            HStack(spacing:8) {
-                Symbol(row:row)
-                VStack(alignment:.leading,spacing:4) {
-                    Text(model.name(row)).font(.system(size:13,weight:.semibold))
-                    Text(row.subtitle).font(.system(size:11)).foregroundStyle(.secondary).monospacedDigit()
-                }.frame(maxWidth:.infinity,alignment:.leading).lineLimit(1).truncationMode(.middle)
-                Status(row:row,scope:model.scope).frame(width:72,alignment:.leading)
-                if model.scope.isInspection {
-                    metric(String(row.startText.dropFirst(5).prefix(11)),80).help(row.startText)
-                    if let run = row.managed {
-                        RemainingTime(run:run,updated:model.updated).font(.system(size:12))
-                            .frame(width:77,alignment:.trailing).lineLimit(1)
-                    } else { metric(row.idleText,77) }
-                } else {
-                    metric(row.running && !row.members.isEmpty ? String(format:"%.1f%%",row.cpu) : "—",57)
-                    metric(row.running && !row.members.isEmpty ? memoryText(row.rss) : "—",84)
-                }
-            }.padding(.horizontal,13).frame(height:58).contentShape(Rectangle())
-                .background(selected ? Color.sea.opacity(0.11) : .clear,in:RoundedRectangle(cornerRadius:9))
-                .overlay(RoundedRectangle(cornerRadius:9).stroke(selected ? Color.sea.opacity(0.38) : .clear))
-        }.buttonStyle(.plain).help(row.label)
+    private func note(_ value: String,_ warning: Bool,close: Bool = false) -> some View {
+        HStack {
+            Image(systemName:warning ? "exclamationmark.triangle" : "checkmark.circle")
+            Text(value).font(.callout).textSelection(.enabled)
+            Spacer()
+            if close { Button { model.message = nil } label: { Image(systemName:"xmark") }.buttonStyle(.plain) }
+        }.padding(9).background((warning ? Color.orange : .sea).opacity(0.12)).padding(.horizontal,14).padding(.bottom,8)
     }
-
-    private func metric(_ text: String, _ width: CGFloat) -> some View {
-        Text(text).font(.system(size:12)).monospacedDigit().frame(width:width,alignment:.trailing).lineLimit(1)
+    @ViewBuilder private var results: some View {
+        HStack {
+            Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+            TextField("名称、项目、port:5173、pid:123",text:$model.query).textFieldStyle(.plain).focused($searching)
+                .onExitCommand { model.query = ""; searching = false }
+            if !model.query.isEmpty { MiniButton(icon:"xmark.circle.fill",help:"清空搜索") { model.query = "" } }
+            if model.scope != .all { Button("全局搜索") { model.choose(.all); searching = true }.buttonStyle(.link) }
+        }.padding(9).background(Color.primary.opacity(0.055),in:RoundedRectangle(cornerRadius:8)).padding(.horizontal,14).padding(.bottom,12)
+        if model.scope.isInspection { InspectionTabs(model:model) }
+        if model.scope == .review { Text("没有活跃连接也可能有后台任务，请先核实用途。").font(.callout).padding(.bottom,8) }
+        if model.scope == .projects { ProjectSummary(model:model) }
+        if model.scope == .attention { SkippedFiles(model:model) }
+        if model.scope == .containers || model.scope == .brew { IntegrationView(report:model.scope == .brew ? model.brew : model.docker,model:model) }
+        if model.scope == .ports { PortTable(model:model) }
+        else { serviceTable }
     }
-
+    private var startSort: KeyPathComparator<Service> {
+        model.scope.isInspection ? KeyPathComparator(\.startOrder) : KeyPathComparator(\.cpu)
+    }
+    private var lastSort: KeyPathComparator<Service> {
+        model.scope.isInspection ? KeyPathComparator(\.idleOrder) : KeyPathComparator(\.rss)
+    }
+    private var lastTitle: String {
+        model.scope.isInspection ? (model.scope == .managed ? "剩余时间".tr : "连续空闲".tr) : "内存".tr
+    }
+    private var serviceTable: some View {
+        Table(model.filtered,selection:$model.selected,sortOrder:$model.order,columnCustomization:$columns) {
+            TableColumn("服务",value:\.displayName) { row in
+                HStack(spacing:6) {
+                    if !compact { Symbol(row:row,size:26) }
+                    VStack(alignment:.leading,spacing:2) {
+                        Text(row.displayName).fontWeight(.medium)
+                        if !compact { Text(row.alerts.first ?? row.subtitle).font(.caption).foregroundStyle(.secondary) }
+                    }.lineLimit(1).truncationMode(.middle)
+                    if row.favorite { Image(systemName:"star.fill").font(.caption) }
+                }.frame(height:compact ? 24 : 42).help(row.alerts.first ?? row.label)
+            }.width(min:110,ideal:195).customizationID("service")
+            TableColumn("状态",value:\.stateLabel) { row in Status(row:row,scope:model.scope) }.width(min:70,ideal:114).customizationID("state")
+            TableColumn("PID",value:\.sortedPID) { row in Text(row.pid.map(String.init) ?? "—") }.width(min:40,ideal:56).customizationID("pid")
+            TableColumn("端口",value:\.firstPort) { row in Text(row.portText.tr).lineLimit(1).help(row.portText.tr) }.width(min:44,ideal:68).customizationID("ports")
+            TableColumn(model.scope.isInspection ? "启动时间".tr : "CPU",sortUsing:startSort) { row in
+                if model.scope.isInspection { Text(row.members.first?.started == nil ? "—" : String(row.startText.dropFirst(5).prefix(11))).help(row.startText) }
+                else { Text(row.members.isEmpty ? "—" : String(format:"%.1f%%",row.cpu)) }
+            }.width(min:50,ideal:86).customizationID(model.scope.isInspection ? "start" : "cpu")
+            TableColumn(lastTitle,sortUsing:lastSort) { row in
+                if !model.scope.isInspection { Text(row.members.isEmpty ? "—" : memoryText(row.rss)) }
+                else if let run = row.managed { RemainingTime(run:run,updated:model.updated) }
+                else { Text(row.idleText) }
+            }.width(min:70,ideal:90).customizationID(model.scope.isInspection ? "idle" : "rss")
+        }.monospacedDigit().contextMenu(forSelectionType:String.self) { ids in
+            if let row = model.filtered.first(where:{ ids.contains($0.id) }) { menu(row) }
+        }.overlay { if model.filtered.isEmpty { EmptyResults(model:model) } }
+    }
     @ViewBuilder private var selection: some View {
-        if let current = model.filtered.first(where: { $0.id == model.selected }) ?? model.filtered.first {
-            Detail(model:model, row:current).id(current.id)
-        } else if model.scope.isInspection {
-            InspectionGuide()
-        } else {
-            VStack { Image(systemName:"sidebar.right"); Text("无选中服务") }
-                .foregroundStyle(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
+        if let row = model.current { Detail(model:model,row:row).id(row.id) }
+        else if model.scope.isInspection { InspectionGuide() }
+        else { Text("无选中服务").foregroundStyle(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity) }
+    }
+    private func copy(_ value: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value,forType:.string)
+        model.show("已复制".tr)
+    }
+    private func copyInfo(_ row: Service) { copy([row.displayName,row.label,row.subtitle].joined(separator:" · ")) }
+    private func address(_ row: Service) -> String { model.listener?.address ?? row.addresses.first ?? "localhost:\(row.firstPort)" }
+    private func webURL(_ row: Service) -> URL? {
+        guard row.networkKnown, model.error == nil else { return nil }
+        let confirmed = model.rule(row).httpPorts
+        if let item = model.listener { return confirmed.contains(item.port) ? item.url : nil }
+        return row.ports.filter(confirmed.contains).compactMap(row.localHTTP).first
+    }
+    private func open(_ row: Service) { if let url = webURL(row) { NSWorkspace.shared.open(url) } }
+    @ViewBuilder private func menu(_ row: Service) -> some View {
+        Button("复制服务信息") { copyInfo(row) }
+        if let pid = row.pid { Button("复制 PID") { copy(String(pid)) } }
+        if !row.ports.isEmpty {
+            Button("复制端口") { copy(row.portText) }
+            Button("复制地址") { copy(address(row)) }
+            Button("打开网页") { open(row) }.disabled(webURL(row) == nil)
         }
-    }
-
-    @ViewBuilder private var empty: some View {
-        if model.reading && model.updated == nil {
-            ProgressView("正在读取本机服务…")
-        } else if model.scope.isInspection && model.query.isEmpty {
-            let failed = model.error != nil || model.inspectionWarning != nil
-            VStack(spacing:12) {
-                Image(systemName:failed ? "exclamationmark.triangle" : model.scope == .managed ? "timer" : "magnifyingglass")
-                    .font(.system(size:30,weight:.regular)).foregroundStyle(failed ? Color.orange : .sea)
-                Text(failed ? "本次检查未完成" : model.scope.emptyTitle).font(.headline)
-                if failed { Button("重新检查") { model.refresh() } }
-            }
-        } else {
-            VStack(spacing:10) {
-                Image(systemName:"magnifyingglass").font(.title2)
-                Text(model.query.isEmpty ? "此分组暂无服务" : "当前分组没有匹配结果")
-                if !model.query.isEmpty { Button("清空搜索") { model.query = "" } }
-            }.foregroundStyle(.secondary)
-        }
-    }
-
-    private func note(_ text: String, failure: Bool = false) -> some View {
-        HStack {
-            Text(text).font(.callout)
-            Spacer()
-            if !failure { MiniButton(icon:"xmark",help:"关闭提示") { model.message = nil } }
-        }.padding(10).background((failure ? Color.red : .sea).opacity(0.1),in:RoundedRectangle(cornerRadius:7))
-            .padding(.horizontal,16).padding(.bottom,8)
-    }
-
-    private var footer: some View {
-        HStack {
-            if let stamp = model.updated {
-                Text("更新于 " + stamp.formatted(date:.omitted,time:.standard)).monospacedDigit()
-            }
-            Spacer()
-            Toggle("前台每 15 秒刷新",isOn:$model.periodic).toggleStyle(.switch).controlSize(.mini)
-        }.foregroundStyle(.secondary).font(.caption).padding(.horizontal,18).frame(height:38)
+        if row.folder.hasPrefix("/") { Button("打开目录") { NSWorkspace.shared.selectFile(nil,inFileViewerRootedAtPath:row.folder) } }
+        Divider()
+        Button(row.favorite ? "取消收藏".tr : "收藏".tr) { model.star(row) }
+        Button("编辑服务信息") { model.rename = row }
     }
 }

@@ -14,7 +14,7 @@ enum Local {
         let pipe = Pipe()
         task.executableURL = URL(fileURLWithPath: tool)
         task.arguments = args
-        task.environment = ["LC_ALL":"C", "PATH":"/usr/bin:/bin:/usr/sbin:/sbin", "HOME":NSHomeDirectory()]
+        task.environment = ["LC_ALL":"C", "PATH":"/usr/bin:/bin:/usr/sbin:/sbin", "HOME":NSHomeDirectory(),"HOMEBREW_NO_AUTO_UPDATE":"1","HOMEBREW_NO_ANALYTICS":"1"]
         task.standardOutput = pipe
         task.standardError = FileHandle.nullDevice
         task.standardInput = FileHandle.nullDevice
@@ -104,6 +104,7 @@ struct TCP {
     var ports = Set<Int>()
     var active = 0
     var external = false
+    var addresses = Set<String>()
 
     static func parse(_ dump: String) -> [Int32: TCP] {
         var sockets = [Int32:TCP]()
@@ -126,6 +127,7 @@ struct TCP {
 
     private mutating func listen(_ address: String) {
         guard let port = Int(address.split(separator: ":").last ?? "") else { return }
+        addresses.insert(address)
         ports.insert(port)
         if !address.hasPrefix("127.") && !address.hasPrefix("[::1]:") { external = true }
     }

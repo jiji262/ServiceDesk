@@ -1,5 +1,8 @@
 import SwiftUI
 
+// Command Line Tools ships the State wrapper without the SwiftUI macro plugin.
+typealias ViewState<Value> = SwiftUI.State<Value>
+
 extension Color {
     static let sea = Color(nsColor: NSColor(name:nil) { appearance in
         let dark = appearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
@@ -22,12 +25,16 @@ extension Service {
         }
     }
 
-    var stateColor: Color { running ? .green : disabled == true ? .secondary : .orange }
+    var stateColor: Color {
+        if !alerts.isEmpty { return suspect ? .orange : .red }
+        if running { return .green }
+        return job?.timed == true && registration.loaded == true ? .blue : .secondary
+    }
     var subtitle: String {
         var fields = [binary]
         if !ports.isEmpty { fields.append(":" + String(ports[0]) + (ports.count > 1 ? " +\(ports.count - 1)" : "")) }
         if let pid { fields.append("PID \(pid)") }
-        else if let job { fields.append(job.schedule) }
+        else if let job { fields.append(job.schedule.tr) }
         return fields.joined(separator:"  ·  ")
     }
 }
@@ -37,7 +44,7 @@ struct Symbol: View {
     var size: CGFloat = 34
 
     var body: some View {
-        Image(systemName: row.guide.icon)
+        Image(systemName: row.customIcon.isEmpty ? row.guide.icon : row.customIcon)
             .font(.system(size:size * 0.48, weight:.medium))
             .foregroundStyle(row.color)
             .frame(width:size,height:size)
@@ -57,8 +64,9 @@ struct Status: View {
     var body: some View {
         HStack(spacing:6) {
             Circle().fill(tint).frame(width:7,height:7)
-            Text(scope.isInspection ? scope.inspectionName : row.status).font(.system(size:12,weight:.medium))
-        }.lineLimit(1).fixedSize()
+            Text(scope.isInspection ? scope.inspectionName.tr : row.stateLabel).font(.system(size:12,weight:.medium))
+            if !row.alerts.isEmpty { Image(systemName:"exclamationmark.triangle").help(row.alerts.joined(separator:" · ")) }
+        }.lineLimit(2).help(row.stateLabel)
     }
 }
 
@@ -69,6 +77,6 @@ struct MiniButton: View {
     var body: some View {
         Button(action:tap) {
             Image(systemName:icon).frame(width:22,height:22).contentShape(Rectangle())
-        }.buttonStyle(.plain).foregroundStyle(.secondary).help(help).accessibilityLabel(help)
+        }.buttonStyle(.plain).foregroundStyle(.secondary).help(help.tr).accessibilityLabel(help.tr)
     }
 }

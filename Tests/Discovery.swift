@@ -10,15 +10,17 @@ func expect(_ condition: Bool, _ message: String) {
 
 @main
 enum Discovery {
-    static func main() {
+    @MainActor static func main() {
         do { try check() } catch {
             print("失败 ·",error.localizedDescription)
             exit(1)
         }
     }
 
-    static func check() throws {
+    @MainActor static func check() throws {
+        try storeTests()
         if CommandLine.arguments.contains("--only-smoke") { try lifecycle(); return }
+        try monitorTests()
         try residueTests()
         try managedTests()
         if CommandLine.arguments.contains("--only-residue") { return }

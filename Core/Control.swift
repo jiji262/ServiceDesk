@@ -33,12 +33,20 @@ enum Operation: String, Identifiable {
 }
 
 extension Service {
+    var sequences: [[Operation]] {
+        guard let job, !important, !(job.timed && job.loginStart) else { return [] }
+        let resume: Operation = job.loginStart ? .start : .load
+        if operations.contains(.stop), operations.contains(.disable) { return [[.stop,resume],[.stop,.disable]] }
+        if operations.contains(.enable), registration.loaded == false { return [[.enable,resume]] }
+        return []
+    }
+
     var operations: [Operation] {
         if let managed {
             guard managed.remaining > 0 else { return [] }
             return networkKnown ? [.extendRun, .finishRun] : [.extendRun]
         }
-        if kind == .developer { return reclaimable ? [.terminate] : [] }
+        if kind == .developer { return reclaimable && !important ? [.terminate] : [] }
         guard kind == .personal, let job, !job.system, !job.label.hasPrefix("com.apple."),
               !conflict, let loaded = registration.loaded, let disabled else { return [] }
         var actions = [Operation]()
@@ -55,6 +63,25 @@ extension Service {
 struct Controller {
     var directory = Inventory.personal
 
+    func sequence(_ actions: [Operation], row: Service) throws -> String {
+        guard row.sequences.contains(actions), let job = row.job else { throw DeskError("操作无效".tr) }
+        let first = try apply(actions[0], to:row)
+        do {
+            var fresh = row
+            fresh.registration = Registration.inspect(job.target)
+            guard let policy = Registration.overrides(job.domain) else { throw DeskError("无法核对启动状态".tr) }
+            fresh.disabled = policy[job.label] ?? job.disabled
+            if actions[0] == .stop {
+                guard fresh.registration.loaded == false, fresh.disabled == row.disabled else { throw DeskError("目标状态已变化".tr) }
+            } else {
+                guard fresh.disabled == false, fresh.registration.unchanged(since:row.registration,job:job) else { throw DeskError("目标状态已变化".tr) }
+            }
+            return first.tr + " " + (try apply(actions[1], to:fresh)).tr
+        } catch {
+            throw DeskError(first.tr + " · " + actions[1].rawValue.tr + ": " + error.localizedDescription.tr)
+        }
+    }
+
     func apply(_ action: Operation, to row: Service) throws -> String {
         guard row.operations.contains(action) else { throw DeskError("此项只读或状态已变化，请刷新。") }
         if row.managed != nil { return try Launcher.apply(action, to:row) }
@@ -63,7 +90,7 @@ struct Controller {
         try validate(job, row:row)
         let command = action.command(for: job, loaded: row.registration.loaded == true)
         let result = Local.ctl(command)
-        guard result.ok else { throw DeskError("launchctl 返回 \(result.code)。请检查后台权限和服务状态。") }
+        guard result.ok else { throw DeskError(String(format:"launchctl 返回 %d。请检查后台权限和服务状态。".tr,result.code)) }
         if action == .start && row.registration.loaded == false {
             try startIfDeferred(job)
         }

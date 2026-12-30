@@ -3,8 +3,10 @@ import Foundation
 struct InventorySnapshot {
     let rows: [Service]
     let warning: String?
+    let skipped: [String]
 
-    init(rows: [Service], warning: String?) {
+    init(rows: [Service], warning: String?, skipped: [String] = []) {
+        self.skipped = skipped
         self.warning = warning
         self.rows = rows.map { row in
             var item = row
@@ -23,15 +25,37 @@ struct InventorySnapshot {
     }
 }
 
+private final class RegistryBatch: @unchecked Sendable {
+    let targets: [String]
+    private let lock = NSLock()
+    private var values = [String:Registration]()
+    init(_ targets: [String]) { self.targets = targets }
+    func read() -> [Registration] {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 4
+        for target in Set(targets) {
+            queue.addOperation { [self] in
+                let state = Registration.inspect(target)
+                lock.withLock { values[target] = state }
+            }
+        }
+        queue.waitUntilAllOperationsAreFinished()
+        return targets.map { values[$0] ?? Registration() }
+    }
+}
+
 enum Inventory {
     static let personal = NSHomeDirectory() + "/Library/LaunchAgents"
     static let roots = [personal, "/Library/LaunchAgents", "/Library/LaunchDaemons"]
 
-    static func jobs() throws -> [Job] {
+    static func jobs(skipped: inout [String]) throws -> [Job] {
         var result = [Job]()
         for folder in roots where FileManager.default.fileExists(atPath: folder) {
             let names = try FileManager.default.contentsOfDirectory(atPath: folder)
-            result += names.filter { $0.hasSuffix(".plist") }.compactMap { try? Job.read(folder + "/" + $0) }
+            for name in names where name.hasSuffix(".plist") {
+                let path = folder + "/" + name
+                do { result.append(try Job.read(path)) } catch { skipped.append(path) }
+            }
         }
         return result
     }
@@ -39,11 +63,12 @@ enum Inventory {
     static func scan() throws -> [Service] { try snapshot().rows }
 
     static func snapshot() throws -> InventorySnapshot {
-        let configs = try jobs()
+        var skipped = [String]()
+        let configs = try jobs(skipped:&skipped)
         let duplicates = Dictionary(grouping: configs, by: \.target)
         let domains = Set(configs.map(\.domain))
         let policies = Dictionary(uniqueKeysWithValues: domains.map { ($0, Registration.overrides($0)) })
-        let loaded = configs.map { Registration.inspect($0.target) }
+        let loaded = RegistryBatch(configs.map(\.target)).read()
         let table = try ProcessTable.capture()
         let runs = Result { try Launcher.list() }
         let managed = Launcher.resolve(runs, in:table)
@@ -65,8 +90,13 @@ enum Inventory {
             if a.guide.name == b.guide.name { return a.id < b.id }
             return a.guide.name.localizedStandardCompare(b.guide.name) == .orderedAscending
         }
+        var roots = ProjectRoots()
+        for i in rows.indices {
+            rows[i].projectRoot = roots.resolve(rows[i])
+            rows[i].diagnose()
+        }
         let network = table.networkAvailable ? nil : "无法读取 TCP 连接，已暂停残留判断。"
-        return InventorySnapshot(rows:rows,warning:managed.warning ?? network)
+        return InventorySnapshot(rows:rows,warning:managed.warning ?? network,skipped:skipped.sorted())
     }
 
     private static func rank(_ k: Kind) -> Int {
