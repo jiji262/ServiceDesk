@@ -1,0 +1,92 @@
+#!/usr/bin/python3 -IB
+import argparse
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from control import MAX_SECONDS, listings, request
+from supervise import DEFAULT_TTL, supervise
+
+
+def seconds(raw):
+    value = int(raw)
+    if not 0 < value <= MAX_SECONDS:
+        raise argparse.ArgumentTypeError("请填写正整数秒数")
+    return value
+
+
+def port(raw):
+    value = int(raw)
+    if not 1 <= value <= 65535:
+        raise argparse.ArgumentTypeError("TCP 端口应在 1 到 65535 之间")
+    return value
+
+
+def parser():
+    cli = argparse.ArgumentParser(description="在独立进程组里运行临时测试服务，结束时清理。")
+    commands = cli.add_subparsers(dest="action", required=True)
+    run = commands.add_parser("run", help="运行前台命令并管理它的进程组",
+        usage="%(prog)s [--ttl 秒] [--port 端口] [--wait 秒] -- 命令 [参数…] [::: 测试命令 参数…]",
+        description="原样传递参数。指定端口时，只等本组开始监听，再执行 ::: 后的测试。"
+                    "测试或主命令退出时回收本组，超时返回 124。请勿另开会话或自行守护化。")
+    run.add_argument("--port", type=port, metavar="端口", help="核实本进程组的 TCP 监听")
+    run.add_argument("--wait", type=seconds, metavar="秒", help="端口就绪时限，默认 30 秒")
+    run.add_argument("command", nargs="+", metavar="命令")
+    show = commands.add_parser("list", help="列出本机当前用户正在托管的任务")
+    show.add_argument("--json", action="store_true")
+    stop = commands.add_parser("stop", help="仅停止指定 ID 并等待回收")
+    renew = commands.add_parser("renew", help="从现在起重新计时")
+    for item in [run, renew]:
+        item.add_argument("--ttl", type=seconds, default=DEFAULT_TTL, metavar="秒", help="默认 1800 秒")
+    for item in [stop, renew]:
+        item.add_argument("id", metavar="ID")
+    return cli
+
+
+def show(as_json):
+    rows = list(listings())
+    if as_json:
+        print(json.dumps(rows, ensure_ascii=False))
+    elif not rows:
+        print("当前无托管任务")
+    else:
+        for r in rows:
+            ports = ",".join(map(str, r["ports"])) or "—"
+            check = f'  测试 PID {r["check_pid"]}' if r["check_pid"] else ""
+            print(f'{r["id"]}  PID {r["pid"]}{check}  {r["command"]}  TCP {ports}  '
+                  f'剩余 {r["remaining"]} 秒  {r["started"]}  {r["project"]}')
+
+
+def run_options(cli, opt):
+    opt.check = []
+    if ":::" in opt.command:
+        index = opt.command.index(":::")
+        opt.command, opt.check = opt.command[:index], opt.command[index + 1:]
+        if not opt.command or not opt.check or opt.port is None:
+            cli.error("使用 ::: 时需指定 --port、服务命令及测试命令")
+    if opt.wait and not opt.port:
+        cli.error("--wait 需要配合 --port")
+    return opt
+
+
+def main():
+    cli = parser()
+    opt = cli.parse_args()
+    if opt.action == "run":
+        return supervise(run_options(cli, opt))
+    if opt.action == "list":
+        return show(opt.json)
+    if opt.action == "renew":
+        request(opt.id, f"renew {opt.ttl}")
+        print(f"{opt.id} 已续期，剩余 {opt.ttl} 秒")
+    else:
+        request(opt.id, "stop")
+        print(f"{opt.id} 已停止并回收")
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, OSError, RuntimeError) as exc:
+        sys.exit(f"请求未完成，{exc}")
